@@ -1,8 +1,8 @@
 date
 #!/bin/bash
-maude <<EOF
+"${MAUDE:-./maude27}" -no-prelude prelude.maude <<EOF
 load maude-npa.maude
-load examples/Diffie-Hellman.maude
+load npa-examples/Diffie-Hellman.maude
 red genGrammars .
 red run(1,0) .
 red summary(1,1) .
