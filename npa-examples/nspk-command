@@ -1,6 +1,6 @@
 date
 #!/bin/bash
-./maude27 -no-prelude prelude.maude <<EOF
+"${MAUDE:-./maude27}" -no-prelude prelude.maude <<EOF
 load maude-npa.maude
 load npa-examples/nspk.maude
 red genGrammars .

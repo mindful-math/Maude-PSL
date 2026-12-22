@@ -3884,7 +3884,7 @@ op {_}_ : ListOfTerms Assignment -> ListOfTerms [prec 4] .
 op {_}_ : TermList Assignment -> TermList [prec 4] .
 op {_}_ : Term Assignment -> Term [prec 4] .
 op {_}_ : HEEquation Assignment -> HEEquation [prec 5] .
-op {_}_ : ListOfEquations Assignment -> ListOfEquations [prec 6] .
+op {_}_ : ListOfEquations Assignment -> ListOfEquations [prec 5] .
 op {_}_ : Substitution Assignment -> Substitution [prec 11] .
 
 ****************building up subscripts******************
@@ -4524,7 +4524,7 @@ fmod XorUnif is
 	
 *****Another form of Assignment. In prelude, assignment is Variable Term, however, here we add one. 
 	
-	op _<-_ : Variable XORTerm -> Assignment [ctor prec 63 format (nt d d d)] .
+	op _<-_ : Variable XORTerm -> Assignment [ctor prec 63 format (n++i d d --)] .
 	op fail : -> Assignment .
 
 ***********Substitutions
@@ -13192,7 +13192,7 @@ fmod NEW-NEVER-PATTERNS-HANDLING is
 
 
   --- eq testNewNeverFound() 
-  --- función que hace el membership entre los strands del estado 
+  --- funciÃ³n que hace el membership entre los strands del estado 
   --- y los del never pattern, y lo mismo con el intruderknowledge
   --- ahora se aplica igual que el testNeverFound de antes.
 

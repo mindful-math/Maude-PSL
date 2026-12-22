@@ -1,8 +1,8 @@
 date
 #!/bin/bash
-maude <<EOF
+"${MAUDE:-./maude27}" -no-prelude prelude.maude <<EOF
 load maude-npa.maude
-load examples/Kao-Chow_Repeated_Authentication_Handshake_Key.maude
+load npa-examples/Kao-Chow_Repeated_Authentication_Handshake_Key.maude
 red genGrammars .
 red run(0) .
 red summary(1) .

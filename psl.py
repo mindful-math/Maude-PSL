@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """
 Maude-PSL, Version: [1.0] [May 15th 2015]
 Copyright (c) 2015, University of Illinois
@@ -43,7 +44,6 @@ Naval Research Laboratory, Code 5543
 4555 Overlook Avenue, SW
 Washington, DC 20375
 """
-#!/usr/bin/python
 from __future__ import print_function
 import itertools
 import pslErrors
@@ -116,18 +116,32 @@ import os
 #need to know at the parser level.
 
 
-MAUDE_DEFAULT = 'maude'
+PSL_DIR = os.path.dirname(os.path.abspath(__file__))
+MAUDE_COMMAND = os.environ.get('MAUDE', 'maude')
+FULL_MAUDE = os.path.join(PSL_DIR, 'full-maude.maude')
+NPA_SYNTAX = os.path.join(PSL_DIR, 'NPA-Syntax.maude')
+TRANSLATION_FILE = os.path.join(PSL_DIR, 'psl.maude')
+MAUDE_NPA = os.path.join(PSL_DIR, 'maude-npa.maude')
 
-MAUDE_FAN = '/Users/fan/Documents/maude/maude.darwin64'
 
-MAUDE_COMMAND = './maude27' 
-NO_PRELUDE = '-no-prelude'
-PRELUDE = 'prelude.maude'
-FULL_MAUDE = 'full-maude.maude'
-#MAUDE_COMMAND = 'maude'
+def maude_cmd(*files):
+    return [MAUDE_COMMAND, '-no-banner', '-no-advise', '-no-wrap', *files]
 
-NPA_SYNTAX = 'NPA-Syntax.maude'
-TRANSLATION_FILE = 'psl.maude'
+
+def run_maude(files, stdin_text):
+    proc = subprocess.Popen(
+        maude_cmd(*files),
+        stdout=subprocess.PIPE,
+        stdin=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=PSL_DIR,
+    )
+    stdout, stderr = proc.communicate(stdin_text.encode())
+    return stdout.decode(), stderr.decode()
+
+
+def is_user_error_line(line):
+    return line.startswith('Warning: <standard input>') or line.startswith('Error:')
 
 CODE = 0
 LINE_NUM = 1
@@ -182,9 +196,10 @@ def lex_code(pslFile):
     numberedLines = [(tokenize(line), num) for line, num in 
             number_lines(pslFile)]
     statement = pslTree.Statement()
-    #List of pairs of comment token with line number. 
+    #List of pairs of comment token with line number.
     startComment = []
     errorMsgs = []
+    section = None
     for i in range(len(numberedLines)):
         line, num = numberedLines[i]
         for j in range(len(line)):
@@ -222,9 +237,9 @@ def lex_code(pslFile):
                     else: 
                         raise IndexError()
                 except IndexError:
-                    raise errorMsgs.append(' '.join([pslErrors.error, 
-                        pslErrors.color_line_number(num), 
-                        "Unexpected end comment token:", 
+                    errorMsgs.append(' '.join([pslErrors.error,
+                        pslErrors.color_line_number(num),
+                        "Unexpected end comment token:",
                         pslErrors.color_token(token)]))
             if startComment or re.match(singleLineComment, token): 
                 continue
@@ -235,6 +250,13 @@ def lex_code(pslFile):
             elif is_start_of_section(token, nextToken): 
                 section = token
             elif token in END_LINE and not protocol_step(nextToken, nextNextToken):
+                if section is None:
+                    errorMsgs.append(' '.join([pslErrors.error,
+                        pslErrors.color_line_number(num),
+                        "Statement outside of any section (missing a section heading such as 'Theory', 'Syntax' or 'Intruder'):",
+                        pslErrors.color_token(token)]))
+                    statement = pslTree.Statement()
+                    continue
                 statement.append(token, num)
                 sectionStmts[section].append(statement)
                 statement = pslTree.Statement()
@@ -309,10 +331,9 @@ def maudify():
     else:
         for option, argument in zip(options, options[1:]):
             if option == "-m":
-                global MAUDE_COMMAND, PRELUDE
+                global MAUDE_COMMAND
                 MAUDE_COMMAND = argument
-                NO_PRELUDE = ''
-                PRELUDE = ''
+    pslFilePath = os.path.abspath(pslFilePath)
     fileName = os.path.basename(pslFilePath).split('.')[0]
     with open(pslFilePath, 'r') as f:
         parseTree = parse_code(lex_code(f))
@@ -330,7 +351,7 @@ def gen_intermediate(parseTree, theoryFileName):
     Generates the maude code needed to translate a PSL specification into a trio of Maude-NPA module.
     Returns the code as a list of lines.
     """
-    code = ['load psl.maude', ' '.join(['load', theoryFileName]), 'mod INTERMEDIATE is', 'protecting TRANSLATION-TO-MAUDE-NPA .', 
+    code = [f'load {TRANSLATION_FILE}', ' '.join(['load', theoryFileName]), 'mod INTERMEDIATE is', 'protecting TRANSLATION-TO-MAUDE-NPA .', 
             'protecting PROTOCOL-EXAMPLE-SYMBOLS .']
     defPairs = []
     for defNode in parseTree.get_protocol().get_defs():
@@ -371,16 +392,13 @@ def gen_intermediate(parseTree, theoryFileName):
     return code
 
 def gen_NPA_code(maudeCode, theoryFileName, parseTree):
-    maudeCommand = [MAUDE_COMMAND, NO_PRELUDE, '-no-banner', '-no-advise', '-no-wrap', PRELUDE, NPA_SYNTAX, theoryFileName, 
-            TRANSLATION_FILE]
-    maudeExecution = subprocess.Popen(maudeCommand, stdout=subprocess.PIPE, 
-        stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-    stdout, stderr = maudeExecution.communicate('\n'.join(maudeCode))
-    if stderr:
+    stdout, stderr = run_maude([NPA_SYNTAX, theoryFileName, TRANSLATION_FILE], '\n'.join(maudeCode))
+    stderr_lines = [line.strip() for line in stderr.split('\n') if is_user_error_line(line.strip())]
+    if stderr_lines:
         errors = []
         #Expected error pattern:
         #Warning: <standard input>, line N : <error message> 
-        for line in [line.strip() for line in stderr.split('\n') if line.strip()]:
+        for line in stderr_lines:
             try:
                 _,lineNum, error = line.split(':')
             except ValueError:
@@ -418,6 +436,10 @@ def gen_NPA_code(maudeCode, theoryFileName, parseTree):
             process_error(stdout[errorIndex:], parseTree)
         else:
             endOfModule = stdout.rfind("Maude>")
+            if endOfModule == -1:
+                endOfModule = stdout.rfind("Bye.")
+            if endOfModule == -1:
+                endOfModule = len(stdout)
             module = '\n' + stdout[index:endOfModule].strip()
             with open(theoryFileName, 'a') as maudeFile:
                 maudeFile.write(module)
@@ -530,24 +552,24 @@ def compute_sorts(defMap, syntaxFileName, parseTree):
     #shorthand, and shorthand that does. Then we iteratively grow the shorthand that doesn't depend on others as we compute the
     #sorts of the indepedent shorthand, until we've computed the sorts of all the shorthand.
     shorthand = {shorthand for shorthand, lineNumber in defMap.values()}
-    dependentShorthand = {(role, term):shorthandLineNum for ((role, term), shorthandLineNum) in defMap.iteritems() if
+    dependentShorthand = {(role, term):shorthandLineNum for ((role, term), shorthandLineNum) in defMap.items() if
         set(term.split()).intersection(shorthand)}
     independentShorthand = {roleTerm:defMap[roleTerm] for roleTerm in defMap if not roleTerm in dependentShorthand}
     knownShorthand = dict()
     knownShorthand = sorts_independent_shorthand(independentShorthand, knownShorthand, syntaxFileName)
     previousShorthand = {}
     while dependentShorthand and dependentShorthand != previousShorthand:
-        independentShorthand = {(role, term):shorthandLineNum for (role, term), shorthandLineNum in dependentShorthand.iteritems()
+        independentShorthand = {(role, term):shorthandLineNum for (role, term), shorthandLineNum in dependentShorthand.items()
             if set(term.split()).intersection(shorthand) <= set(knownShorthand.keys())}
         previousShorthand = dependentShorthand
         dependentShorthand = {(role, term):shorthandLinenum for (role, term), shorthandLinenum in 
-                dependentShorthand.iteritems() if not set(term.split()).intersection(shorthand) <= set(knownShorthand.keys())}
-        for shorthand, sort in sorts_independent_shorthand(independentShorthand, knownShorthand, syntaxFileName).iteritems():
+                dependentShorthand.items() if not set(term.split()).intersection(shorthand) <= set(knownShorthand.keys())}
+        for shorthand, sort in sorts_independent_shorthand(independentShorthand, knownShorthand, syntaxFileName).items():
             assert not shorthand in knownShorthand, "Internal Error: It seems that our defMap is not a function like it's supposed to be: %s\n%s\n" % (
                     str(knownShorthand), str(shorthand))
             knownShorthand[shorthand] = sort
         newlyIndependentShorthand = sorts_independent_shorthand(independentShorthand, knownShorthand, syntaxFileName)
-        for key, value in newlyIndependentShorthand.iteritems():
+        for key, value in newlyIndependentShorthand.items():
             assert key not in knownShorthand or knownShorthand[key] == value, "Internal Error: Disagreement on shorthand: %s\n%s\n%s\n" % (str(key), 
                     str(value), str(knownShorthand))
             knownShorthand[key] = value
@@ -565,23 +587,21 @@ def sorts_independent_shorthand(independentShorthand, knownShorthand, syntaxFile
     sorts, returns a mapping of all shorthand in independentShorthand to their respective sorts.
     """
     maudeCmds = (["fmod SHORTHAND is", "protecting PROTOCOL-EXAMPLE-SYMBOLS ."] +
-                [' '.join(['op', shorthand, ':', '->', sort, '.']) for (shorthand, sort) in knownShorthand.iteritems()] + 
+                [' '.join(['op', shorthand, ':', '->', sort, '.']) for (shorthand, sort) in knownShorthand.items()] + 
                 ["endfm"])
     maudeCmds += [' '.join(['parse', termRolePair[DEF_KEY_TERM], '.']) for termRolePair in independentShorthand.keys()] + ['q']
-    maudeExecution = subprocess.Popen([MAUDE_COMMAND, NO_PRELUDE, '-no-banner', '-no-advise', '-no-wrap', PRELUDE, NPA_SYNTAX, 
-        syntaxFileName], stdout=subprocess.PIPE, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-    stdout, stderr = maudeExecution.communicate('\n'.join(maudeCmds))
+    stdout, stderr = run_maude([NPA_SYNTAX, syntaxFileName], '\n'.join(maudeCmds))
     #Print any maude errors
-    if stderr:
-        stderr = stderr.strip().split('\n')
+    user_errors = [line.strip() for line in stderr.splitlines() if is_user_error_line(line.strip())]
+    if user_errors:
         errors = []
-        for line in stderr:
+        for line in user_errors:
             #Warning format:
             #Warning: <standard input>, line i: error message
             line = line.split(':')
             termIndex = int(line[1].split()[-1])
             startParsingIndex = maudeCmds.index('endfm')+2
-            role, problemTerm = independentShorthand.keys()[termIndex - startParsingIndex]
+            role, problemTerm = list(independentShorthand.keys())[termIndex - startParsingIndex]
             if "no parse for term" not in ''.join(line):
                 errors.append(' '.join([pslErrors.error, 
                     pslErrors.color_line_number(independentShorthand[(role, problemTerm)][DEF_LINE_NUM]), 
@@ -698,15 +718,13 @@ def make_coherent(equations, syntax):
     other PROTOCOL-EXAMPLE-SYMBOLS,
     generates a new version of PROTOCOL-EXAMPLE-SYMBOLS where the equations have been made explicitly coherent modulo the axioms.
     """
-    maudeExecution = subprocess.Popen([MAUDE_COMMAND, NO_PRELUDE, '-no-banner', '-no-advise', '-no-wrap', PRELUDE, NPA_SYNTAX],
-         stdout=subprocess.PIPE, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     maudeCode = syntax + equations
-    maudeCode.append('load full-maude.maude .')
+    maudeCode.append(f'load {FULL_MAUDE} .')
     maudeCode.append('( select AX-COHERENCE-COMPLETION .)')
     maudeCode.append(' '.join(['(', 'red axCohComplete(', 'upModule(', "'PROTOCOL-EXAMPLE-ALGEBRAIC,", 'false', ')', ')', '.)']))
     maudeCode.append('q')
-    stdout, stderr = maudeExecution.communicate('\n'.join(maudeCode))
-    if stderr:
+    stdout, stderr = run_maude([NPA_SYNTAX], '\n'.join(maudeCode))
+    if any(is_user_error_line(line.strip()) for line in stderr.splitlines()):
         raise pslErrors.TranslationError(stderr)
     eqLines = [line for line in stdout.split('\n') if 'eq' in line.split()]
     equationModule = [line for line in equations if 'eq' not in line.split()]
@@ -719,11 +737,9 @@ def compute_equations(eqLines, syntax):
     the equations, returns a list of lines representing the Ax-complete object level
     Maude equations
     """
-    maudeExecution = subprocess.Popen([MAUDE_COMMAND, NO_PRELUDE, '-no-banner', '-no-advise', '-no-wrap', PRELUDE, NPA_SYNTAX],
-         stdout=subprocess.PIPE, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     equationTerms = extract_equation_terms_attributes(eqLines)
     maudeCode = list(syntax)
-    maudeCode.extend(["fmod THROW-AWAY is", "protecting PROTOCOL-EXAMPLE-SYMBOLS .", "protecting META-LEVEL .", 
+    maudeCode.extend(["fmod THROW-AWAY is", "protecting PROTOCOL-EXAMPLE-SYMBOLS .", "protecting META-LEVEL .",
         "op $$$m$$$ : -> [Msg] .",
         "endfm"])
     CONSTANT = "$$$m$$$"
@@ -732,7 +748,7 @@ def compute_equations(eqLines, syntax):
         maudeCode.append(' '.join(["red downTerm(", left, ",", CONSTANT, ")", "."]))
         maudeCode.append(' '.join(["red downTerm(", right, ",", CONSTANT, ")", "."]))
     maudeCode.append('q')
-    stdout, stderr = maudeExecution.communicate('\n'.join(maudeCode))
+    stdout, stderr = run_maude([NPA_SYNTAX], '\n'.join(maudeCode))
     termList = [line[line.index(':')+1:].strip() for line in stdout.split('\n') if line.strip() and line.strip().split()[0] == 'result']
     termPairs = []
     leftTerm = True
@@ -789,5 +805,6 @@ def split_eq_theory(eqTheory):
 if __name__ == '__main__':
     try:
         maudify()
-    except pslErrors.PSLError, e:
+    except pslErrors.PSLError as e:
         print(str(e))
+        sys.exit(1)

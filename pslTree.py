@@ -446,17 +446,17 @@ class Theory(Section):
         for arg in self.children:
             try:
                 arg.error_check()
-            except pslErrors.PSLError, e:
+            except pslErrors.PSLError as e:
                 errors.append(e)
-            except pslErrors.PSLWarning, e:
+            except pslErrors.PSLWarning as e:
                 warnings.append(e)
         try:
             self.check_repeated_sorts()
-        except pslErrors.SyntaxWarning, e:
+        except pslErrors.SyntaxWarning as e:
             warnings.append(e)
         try:
             self.check_axioms()
-        except pslErrors.InvalidOpError, e:
+        except pslErrors.InvalidOpError as e:
             errors.append(e)
         if errors or warnings:
             raise pslErrors.ErrorsAndWarnings(errors + warnings, errors, 
@@ -669,7 +669,7 @@ class Token(Node):
                               #start multi-line comment /* ... */|end multi-line comment 
                               #| single line comment|start of specification| parens/brackets/curly braces | whitespace
     #tokenizer = re.compile(r'(/\*)|(\*/)|(//.*$)|(spec \S+ is)|([[\](){}])|(,)|(_)|(\s)')
-    tokenizer = re.compile(r'(/\*)|(\*/)|(//.*$)|(spec \S+ is)|([[\](){}])|(,)|\s')
+    tokenizer = re.compile(r'(/\*)|(\*/)|(//.*$)|(spec \S+ is)|([\[\](){}])|(,)|\s')
 
     @staticmethod
     def class_name():
@@ -1292,7 +1292,7 @@ class DefDecl(PSLStmtNode):
                     pslErrors.color_token(token) + ".", 
                 "Expected a statement of the form:", pslErrors.color_token(' '.join(defSyntax.tokens))]))
         equalityIndex = stmt.tokens.index('=')
-        defs = zip(stmt.tokens[equalityIndex+1:], stmt.lineNums[equalityIndex+1:])
+        defs = list(zip(stmt.tokens[equalityIndex+1:], stmt.lineNums[equalityIndex+1:]))
         for token, lineNum in reversed(defs):
             if pairComplete and token == ',':
                 pairComplete = False
@@ -1447,13 +1447,13 @@ class StepStmt(PSLStmtNode):
         inVars = set(self.parent.variables_per_role()[senderRoleName])
         statementVars = self.parent.statement_vars(self.get_step_number()-1)
         if statementVars:
-            senderVars = statementVars[senderRoleName]
+            senderVars = statementVars.get(senderRoleName, [])
         else:
             senderVars = []
         sentTerm = ' '.join([token.get_token() for token in self.children[FIRST_TERM_INDEX].tokens()])
         sentTermVars = self.statement_vars()[senderRoleName]
         errors = []
-        freshVars = [var for (var, sort) in self.get_root().get_protocol().var_name_sort_mapping().iteritems() if sort == "Fresh"]
+        freshVars = [var for (var, sort) in self.get_root().get_protocol().var_name_sort_mapping().items() if sort == "Fresh"]
         for var in sentTermVars:
             if var not in inVars and var not in senderVars and var not in freshVars:
                 errors.append(' '.join([pslErrors.error, pslErrors.color_line_number(self.lineNum), "Variable", pslErrors.color_token(var), "appears in neither", 
@@ -1682,7 +1682,7 @@ class SubstList(Node):
         parsedVariable = False
         termLineNum = 0
         parsingRole = False
-        for token, lineNum in reversed(zip(stmt.tokens, stmt.lineNums)):
+        for token, lineNum in reversed(list(zip(stmt.tokens, stmt.lineNums))):
             if parsingTerm and token != "|->":
                 term.append((token, lineNum))
             elif parsingTerm and token == '|->':
@@ -1938,7 +1938,7 @@ class PSLList(object):
         elemLineNums = [] 
         startingLineNum = None
         node = PSLListNode(parent, self.delimiter, [], startingLineNum)
-        for token, lineNum in itertools.izip(stmt.tokens, stmt.lineNums):
+        for token, lineNum in zip(stmt.tokens, stmt.lineNums):
             if startingLineNum is None:
                 startingLineNum = lineNum
             if not self.delimiter:
